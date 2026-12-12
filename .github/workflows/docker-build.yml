@@ -39,7 +39,8 @@ jobs:
         run: docker run --rm --entrypoint ruby td:ci -e 'require "yajl"; require "msgpack"'
       - name: 実行用のイメージに gcc / make が無いことを確かめる
         run: |
-          found=$(docker run --rm --entrypoint sh td:ci -c 'command -v gcc make || true')
+          # /bin/sh (dash) の command -v は最初の引数しか調べないため、1 つずつ調べる
+          found=$(docker run --rm --entrypoint sh td:ci -c 'for c in gcc make; do command -v "$c" || true; done')
           if [ -n "${found}" ]; then
             echo "::error::実行用のイメージに gcc / make が残っている: ${found}"
             exit 1
