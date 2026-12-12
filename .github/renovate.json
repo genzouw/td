@@ -25,6 +25,23 @@
   "reviewers": [
     "genzouw"
   ],
+  "customManagers": [
+    {
+      "description": [
+        "Dockerfile の ARG TD_VERSION を rubygems の td の版で更新する。gem install に渡す版は dockerfile manager の対象外のため、ここで抽出する。",
+        "版を上げる PR では、docker-build ワークフローがイメージをビルドして td --version を実行する。"
+      ],
+      "customType": "regex",
+      "managerFilePatterns": [
+        "/^Dockerfile$/"
+      ],
+      "matchStrings": [
+        "ARG TD_VERSION=(?<currentValue>\\S+)"
+      ],
+      "depNameTemplate": "td",
+      "datasourceTemplate": "rubygems"
+    }
+  ],
   "vulnerabilityAlerts": {
     "description": [
       "脆弱性修正は minimumReleaseAge と schedule の対象外にして即時 PR にする。",
