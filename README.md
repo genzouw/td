@@ -80,13 +80,19 @@ Run `account` with the full `docker run --rm -it ...` command shown above.
 
 Earlier versions of this README stored credentials in the volume of a stopped container named **td-config**, mounted at `/root/.td`.
 That container also keeps the API key in its configuration if you ran `apikey:set` with it.
-Copy the credentials into the **td-credentials** volume, then remove the container together with its volume:
+Copy the credentials into the **td-credentials** volume, and check that `apikey:show` prints your API key:
 
 ```bash
 $ docker run --rm --volumes-from td-config -v td-credentials:/home/td/.td busybox \
     sh -c 'cp /root/.td/td.conf /home/td/.td/td.conf && chown -R 1000:1000 /home/td/.td'
-$ docker rm -v td-config
 $ docker run --rm -v td-credentials:/home/td/.td -e TD_CONFIG_PATH=/home/td/.td/td.conf genzouw/td apikey:show
+```
+
+After `apikey:show` prints your API key, remove the old container together with its volume.
+`docker rm -v` cannot be undone, so do not run it if the copy failed:
+
+```bash
+docker rm -v td-config
 ```
 
 Replace `--volumes-from td-config` in your aliases and scripts with `-v td-credentials:/home/td/.td -e TD_CONFIG_PATH=/home/td/.td/td.conf`.
