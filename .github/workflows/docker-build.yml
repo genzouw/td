@@ -1,0 +1,47 @@
+name: docker-build
+
+# hadolint / trivy はイメージをビルドしないため、gem install td が失敗しても CI は成功する (#93)。
+# 実際にビルドして td --version を実行し、実行用のイメージでネイティブ拡張を読み込めることと、コンパイラが残っていないことも確かめる。
+# paths フィルタを付けているため、必須チェックには追加しない (対象外の PR がマージできなくなる)。
+on:
+  push:
+    branches: [main, master]
+    paths:
+      - 'Dockerfile'
+      - '.github/workflows/docker-build.yml'
+  pull_request:
+    branches: [main, master]
+    paths:
+      - 'Dockerfile'
+      - '.github/workflows/docker-build.yml'
+
+concurrency:
+  group: docker-build-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  docker-build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: docker build
+        run: docker build --pull -t td:ci .
+      - name: td --version
+        run: docker run --rm td:ci --version
+      # td --version はネイティブ拡張を読み込まないため、実行用のステージにコピーした拡張が読み込めるかを別に確かめる
+      - name: ネイティブ拡張 (yajl-ruby / msgpack) を読み込めることを確かめる
+        run: docker run --rm --entrypoint ruby td:ci -e 'require "yajl"; require "msgpack"'
+      - name: 実行用のイメージに gcc / make が無いことを確かめる
+        run: |
+          # /bin/sh (dash) の command -v は最初の引数しか調べないため、1 つずつ調べる
+          found=$(docker run --rm --entrypoint sh td:ci -c 'for c in gcc make; do command -v "$c" || true; done')
+          if [ -n "${found}" ]; then
+            echo "::error::実行用のイメージに gcc / make が残っている: ${found}"
+            exit 1
+          fi
