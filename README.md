@@ -39,10 +39,11 @@ Email:
 ```
 
 OR authenticate with an API key (for example, if you sign in with Google SSO).
-Read the key into a shell variable first, so that the key itself is not saved in your shell history:
+Read the key into a shell variable first, so that the key itself is not saved in your shell history.
+After running `read`, paste the API key and press Enter:
 
 ```bash
-$ read -rs TD_APIKEY    # paste the API key and press Enter
+$ read -rs TD_APIKEY
 $ docker run --rm -v td-credentials:/home/td/.td -e TD_CONFIG_PATH=/home/td/.td/td.conf genzouw/td apikey:set "$TD_APIKEY"
 API key is set.
 Use 'td db:create <db_name>' to create a database.
