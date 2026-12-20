@@ -72,7 +72,7 @@ CI が検出しなかったことは「ポリシーに適合している」こ�
 ### 1.5 CI による自動検出範囲
 
 `.github/workflows/free-policy.yml` (実体は [`genzouw/ci-workflows`](https://github.com/genzouw/ci-workflows) の reusable workflow) が、本ポリシーのうち構文的に判定できる違反を検出します。違反を検出すると job が失敗します (`enforce: true`)。このチェック (context: `free-policy / Free-only policy check`) は `main` ブランチ保護の必須ステータスチェックであり、成功するまで PR はマージできません (管理者権限によるバイパスを除く)。
-走査対象は、`.github/` 配下の YAML / JSON、リポジトリルート直下の Renovate 設定 (`renovate.json` 等)、composite action 定義 (`action.yml` / `action.yaml`) です。Markdown やソースコードは走査しません。
+走査対象は、`.github/` 配下の YAML / JSON / JSON5、リポジトリルート直下の Renovate 設定 (`renovate.json` 等)、composite action 定義 (`action.yml` / `action.yaml`) です。Markdown やソースコードは走査しません。
 
 **CI が自動検出するもの**
 
