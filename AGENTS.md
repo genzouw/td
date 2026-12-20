@@ -72,7 +72,7 @@ CI が検出しなかったことは「ポリシーに適合している」こ�
 ### 1.5 CI による自動検出範囲
 
 `.github/workflows/free-policy.yml` (実体は [`genzouw/ci-workflows`](https://github.com/genzouw/ci-workflows) の reusable workflow) が、本ポリシーのうち構文的に判定できる違反を検出します。違反を検出すると job が失敗します (`enforce: true`)。このチェック (context: `free-policy / Free-only policy check`) は `main` ブランチ保護の必須ステータスチェックであり、成功するまで PR はマージできません (管理者権限によるバイパスを除く)。
-走査対象は、`.github/` 配下の YAML / JSON、リポジトリルート直下の Renovate 設定 (`renovate.json` 等)、composite action 定義 (`action.yml` / `action.yaml`) です。Markdown やソースコードは走査しません。
+走査対象は、`.github/` 配下の YAML / JSON / JSON5、リポジトリルート直下の Renovate 設定 (`renovate.json` 等)、composite action 定義 (`action.yml` / `action.yaml`) です。Markdown やソースコードは走査しません。
 
 **CI が自動検出するもの**
 
@@ -81,6 +81,8 @@ CI が検出しなかったことは「ポリシーに適合している」こ�
 | 許可リストに無い `secrets.*` 参照、および `secrets: inherit`                                             | LLM / 従量課金 API キーの Secrets 登録 |
 | 従量課金 API キーを示す変数名 (`*_API_KEY` / `*_API_TOKEN` / `*_SECRET_KEY` / プロバイダ名付きの鍵・URL) | 同上 (`vars.*` や平文での指定も含む)   |
 | 課金可能な LLM / 検索 API のエンドポイントホスト名                                                       | OpenAI 互換エンドポイント経由での利用  |
+
+ハイフン区切りの名前 (Action の `with:` の入力名 `openai-api-key` など) も、`-` を `_` に読み替えて鍵名パターンと照合します。読み替えた名前は、末尾の語 (`KEY` / `TOKEN` など) が単語の終わりにある場合だけ合致します。キャッシュのキー名 (`hf-cache-key` など) にある `cache` 直後の `key` は、末尾の語とみなしません。
 
 `secrets.*` は許可リスト方式です。本リポジトリのスタブは `allowed_secrets` を指定していないため、**`GITHUB_TOKEN` 以外の参照はすべて違反として検出** されます。
 サードパーティ Action のタグ参照 (SHA 未ピン留め) は、`free-policy` ではなく `actionlint` と `zizmor` が検出します。
@@ -101,9 +103,9 @@ CI が検出しなかったことは「ポリシーに適合している」こ�
 誤検知や、課金を伴わない正当な参照を除外する手段は次の 2 つです。
 
 - 対象行に `free-policy: allow <理由>` を含むコメントを書く
-- スタブ (`.github/workflows/free-policy.yml`) の `allowed_secrets` に Secret 名を追加する。鍵名パターン (`*_API_KEY` / `*_API_TOKEN` / `*_SECRET_KEY`・プロバイダ名付き) に合致する名前は指定できず、指定すると `enforce` の値にかかわらず job が失敗する (プロバイダ名付きでなく、名前に `GITHUB` を単語として含むものを除く)。その場合は行内マーカーを使う (プロバイダ名付きの名前は除く)
+- スタブ (`.github/workflows/free-policy.yml`) の `allowed_secrets` に Secret 名を追加する。鍵名パターン (`*_API_KEY` / `*_API_TOKEN` / `*_SECRET_KEY`・プロバイダ名付き) に合致する名前は指定できず、指定すると `enforce` の値にかかわらず job が失敗する (プロバイダ名付きでなく、名前に `GITHUB` を単語として含むものを除く)。その場合は行内マーカーを使う (プロバイダ名付きの名前は除く)。ハイフン区切りの名前にも同じ制限がかかり、指定できる名前 (`reviewdog-github-api-token` など) は `_` 区切り (`REVIEWDOG_GITHUB_API_TOKEN`) で書く
 
-ただし、次のものは行内マーカーでも `allowed_secrets` でも除外できません。LLM プロバイダ名付きの鍵名、課金可能なエンドポイントのホスト名、どの Secret を読むか静的に決まらない `secrets` 参照 (動的な添字・コンテキスト全体の参照) です。これらを検出した場合、`enforce: false` であっても job が失敗します。
+ただし、次のものは行内マーカーでも `allowed_secrets` でも除外できません。LLM プロバイダ名付きの鍵名 (ハイフン区切りを含む)、課金可能なエンドポイントのホスト名、どの Secret を読むか静的に決まらない `secrets` 参照 (動的な添字・コンテキスト全体の参照) です。これらを検出した場合、`enforce: false` であっても job が失敗します。
 
 どちらも次のルールに従ってください。
 
