@@ -2,7 +2,7 @@ name: docker-build
 
 # hadolint / trivy はイメージをビルドしないため、gem install td が失敗しても CI は成功する (#93)。
 # 実際にビルドして td --version を実行し、実行用のイメージでネイティブ拡張を読み込めることと、コンパイラが残っていないことも確かめる。
-# paths フィルタを付けているため、必須チェックには追加しない (対象外の PR がマージできなくなる)。
+# 必須チェックにしてもマージを塞がないよう、pull_request には paths フィルタを付けず、PR ごとに必ず報告する。
 on:
   push:
     branches: [main, master]
@@ -11,9 +11,6 @@ on:
       - '.github/workflows/docker-build.yml'
   pull_request:
     branches: [main, master]
-    paths:
-      - 'Dockerfile'
-      - '.github/workflows/docker-build.yml'
 
 concurrency:
   group: docker-build-${{ github.ref }}
