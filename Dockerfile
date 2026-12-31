@@ -1,5 +1,5 @@
 # ネイティブ拡張は Ruby の ABI に依存するため、ビルド用と実行用のステージは同じベースイメージから作る
-FROM ruby:4.0.10-slim AS base
+FROM ruby:4.1.0-slim AS base
 
 RUN apt-get update \
   && apt-get upgrade -y \

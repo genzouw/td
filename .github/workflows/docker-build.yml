@@ -1,7 +1,8 @@
 name: docker-build
 
 # hadolint / trivy はイメージをビルドしないため、gem install td が失敗しても CI は成功する (#93)。
-# 実際にビルドして td --version を実行し、実行用のイメージでネイティブ拡張を読み込めることと、コンパイラが残っていないことも確かめる。
+# 実際にビルドして td --version を実行し、実行用のイメージでネイティブ拡張・サブコマンドのコード・依存ライブラリを読み込めることと、
+# コンパイラが残っていないことも確かめる。
 # 必須チェックにしてもマージを塞がないよう、pull_request には paths フィルタを付けず、PR ごとに必ず報告する。
 on:
   push:
@@ -34,6 +35,21 @@ jobs:
       # td --version はネイティブ拡張を読み込まないため、実行用のステージにコピーした拡張が読み込めるかを別に確かめる
       - name: ネイティブ拡張 (yajl-ruby / msgpack) を読み込めることを確かめる
         run: docker run --rm --entrypoint ruby td:ci -e 'require "yajl"; require "msgpack"'
+      # td --version はサブコマンドのコードと、サブコマンドが使うライブラリを読み込む前に終わるため、別に読み込んで確かめる
+      - name: サブコマンドと依存ライブラリを読み込めることを確かめる
+        run: |
+          docker run --rm --entrypoint ruby td:ci -e '
+            require "td-client"
+            # td/command/list.rb は optparse を自分で require せず、呼び出し元の runner.rb の require を前提にしている
+            require "optparse"
+            dir = Gem::Specification.find_by_name("td").full_gem_path
+            files = Dir.glob(File.join(dir, "lib/td/**/*.rb")).sort
+            abort "td のコードが見つからない: #{dir}" if files.empty?
+            files.each { |f| require f }
+            %w[td-logger zip hirb parallel ruby-progressbar csv rexml/document].each { |n| require n }
+            # td-client は httpclient などを API#initialize の中で require するため、インスタンスを作って読み込ませる
+            TreasureData::Client.new("dummy")
+          '
       - name: 実行用のイメージに gcc / make が無いことを確かめる
         run: |
           # /bin/sh (dash) の command -v は最初の引数しか調べないため、1 つずつ調べる
