@@ -46,7 +46,9 @@ jobs:
             files = Dir.glob(File.join(dir, "lib/td/**/*.rb")).sort
             abort "td のコードが見つからない: #{dir}" if files.empty?
             files.each { |f| require f }
-            %w[td-logger zip hirb parallel ruby-progressbar].each { |n| require n }
+            %w[td-logger zip hirb parallel ruby-progressbar csv rexml/document].each { |n| require n }
+            # td-client は httpclient などを API#initialize の中で require するため、インスタンスを作って読み込ませる
+            TreasureData::Client.new("dummy")
           '
       - name: 実行用のイメージに gcc / make が無いことを確かめる
         run: |
