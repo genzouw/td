@@ -1,60 +1,192 @@
 name: docker-build
 
 # hadolint / trivy はイメージをビルドしないため、gem install td が失敗しても CI は成功する (#93)。
-# 実際にビルドして td --version を実行し、実行用のイメージでネイティブ拡張・サブコマンドのコード・依存ライブラリを読み込めることと、
-# コンパイラが残っていないことも確かめる。
+# 実際にビルドして tests/smoke.sh を実行し、td が動くことと、コンパイラが残っていないことを確かめる。
+# main の実行では、確かめたイメージを GHCR (ghcr.io/genzouw/td) へ公開する。
 # 必須チェックにしてもマージを塞がないよう、pull_request には paths フィルタを付けず、PR ごとに必ず報告する。
 on:
   push:
     branches: [main, master]
     paths:
       - 'Dockerfile'
+      - 'tests/smoke.sh'
       - '.github/workflows/docker-build.yml'
   pull_request:
     branches: [main, master]
+  schedule:
+    # 毎週月曜 05:17 JST (= 日曜 20:17 UTC) に作り直して公開する。
+    # ベースイメージはタグで指定し、apt-get upgrade で入る版も固定していないため、どちらの更新でも
+    # Dockerfile に差分が出ず、push の実行だけでは公開イメージに取り込めない。
+    # public リポジトリでは 60 日間活動が無いと、このワークフローが自動で無効になり、
+    # PR の必須チェックも起動しなくなる。そのときは `gh workflow enable docker-build` で戻す。
+    - cron: '17 20 * * 0'
+  workflow_dispatch:
 
 concurrency:
   group: docker-build-${{ github.ref }}
-  cancel-in-progress: true
+  # イメージを公開する実行は途中で取り消さず、1 つずつ順に動かす。
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
   contents: read
+
+env:
+  # イメージを公開する実行かどうか。fork の GITHUB_TOKEN では公開先へ push できないため、本リポジトリに限る。
+  PUBLISH_IMAGE: ${{ github.repository == 'genzouw/td' && github.ref == 'refs/heads/main' }}
 
 jobs:
   docker-build:
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    outputs:
+      digest: ${{ steps.save.outputs.digest }}
+      publish-image: ${{ env.PUBLISH_IMAGE }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      # amd64 のランナーで、linux/arm64 のビルドと実行をできるようにする。
+      - uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
+        with:
+          platforms: arm64
+          # --privileged で実行するため、ダイジェストで固定する。
+          # 更新は .github/renovate.json の customManagers で追従する。
+          image: docker.io/tonistiigi/binfmt:latest@sha256:400a4873b838d1b89194d982c45e5fb3cda4593fbfd7e08a02e76b03b21166f0
+          # 公開するイメージのビルドに、ほかの実行が書いたキャッシュを使わない。
+          cache-image: false
       - name: docker build
-        run: docker build --pull -t td:ci .
-      - name: td --version
-        run: docker run --rm td:ci --version
-      # td --version はネイティブ拡張を読み込まないため、実行用のステージにコピーした拡張が読み込めるかを別に確かめる
-      - name: ネイティブ拡張 (yajl-ruby / msgpack) を読み込めることを確かめる
-        run: docker run --rm --entrypoint ruby td:ci -e 'require "yajl"; require "msgpack"'
-      # td --version はサブコマンドのコードと、サブコマンドが使うライブラリを読み込む前に終わるため、別に読み込んで確かめる
-      - name: サブコマンドと依存ライブラリを読み込めることを確かめる
+        # provenance と sbom は付けない。付けると、GHCR のページに platform が unknown/unknown の項目が並ぶ。
         run: |
-          docker run --rm --entrypoint ruby td:ci -e '
-            require "td-client"
-            # td/command/list.rb は optparse を自分で require せず、呼び出し元の runner.rb の require を前提にしている
-            require "optparse"
-            dir = Gem::Specification.find_by_name("td").full_gem_path
-            files = Dir.glob(File.join(dir, "lib/td/**/*.rb")).sort
-            abort "td のコードが見つからない: #{dir}" if files.empty?
-            files.each { |f| require f }
-            %w[td-logger zip hirb parallel ruby-progressbar csv rexml/document].each { |n| require n }
-            # td-client は httpclient などを API#initialize の中で require するため、インスタンスを作って読み込ませる
-            TreasureData::Client.new("dummy")
-          '
-      - name: 実行用のイメージに gcc / make が無いことを確かめる
+          docker buildx build --pull --platform linux/amd64,linux/arm64 \
+            --provenance=false --sbom=false -t td:ci --load .
+      - name: 動作を確かめる (linux/amd64)
+        env:
+          DOCKER_DEFAULT_PLATFORM: linux/amd64
+        run: bash tests/smoke.sh td:ci
+      - name: 動作を確かめる (linux/arm64)
+        env:
+          DOCKER_DEFAULT_PLATFORM: linux/arm64
+        run: bash tests/smoke.sh td:ci
+      - name: 公開するイメージを保存する
+        id: save
+        if: env.PUBLISH_IMAGE == 'true'
+        # ランナーの Docker は containerd のイメージストアを使うため、.Id はレジストリへ push したときの
+        # ダイジェストと同じ値になる。publish ジョブは、この値で確かめたイメージかどうかを見分ける。
         run: |
-          # /bin/sh (dash) の command -v は最初の引数しか調べないため、1 つずつ調べる
-          found=$(docker run --rm --entrypoint sh td:ci -c 'for c in gcc make; do command -v "$c" || true; done')
-          if [ -n "${found}" ]; then
-            echo "::error::実行用のイメージに gcc / make が残っている: ${found}"
+          docker save td:ci -o "${RUNNER_TEMP}/td-image.tar"
+          echo "digest=$(docker image inspect td:ci --format '{{.Id}}')" >>"${GITHUB_OUTPUT}"
+      - name: 公開するイメージを publish ジョブへ渡す
+        if: env.PUBLISH_IMAGE == 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: td-image
+          path: ${{ runner.temp }}/td-image.tar
+          retention-days: 1
+          if-no-files-found: error
+          # ジョブを再実行したときに、前回の artifact と名前が衝突して失敗しないようにする。
+          overwrite: true
+
+  publish:
+    # docker-build ジョブで動作を確かめたイメージを、ビルドし直さずに公開する。
+    # packages: write はこのジョブだけに付け、PR の実行には渡さない。
+    needs: docker-build
+    if: needs.docker-build.outputs.publish-image == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read # main の Dockerfile を調べるため
+      packages: write # GITHUB_TOKEN で GHCR へ push するため
+    env:
+      IMAGE: ghcr.io/genzouw/td:latest
+      EXPECTED_DIGEST: ${{ needs.docker-build.outputs.digest }}
+    steps:
+      - name: main の Dockerfile と同じ内容かを確かめる
+        id: dockerfile
+        # 古い実行を再実行したときに、latest を前の Dockerfile のイメージへ戻さない。
+        # Dockerfile が同じ古い実行は防げないため、再実行の前に、より新しい公開が無いことを確かめる。
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          built=$(gh api "repos/${GITHUB_REPOSITORY}/contents/Dockerfile?ref=${GITHUB_SHA}" --jq .sha)
+          current=$(gh api "repos/${GITHUB_REPOSITORY}/contents/Dockerfile?ref=main" --jq .sha)
+          if [ "${built}" = "${current}" ]; then
+            echo "is-current=true" >>"${GITHUB_OUTPUT}"
+          else
+            echo "is-current=false" >>"${GITHUB_OUTPUT}"
+            echo "::warning::main の Dockerfile が ${GITHUB_SHA} から変わっているため、公開しません"
+          fi
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        if: steps.dockerfile.outputs.is-current == 'true'
+        with:
+          name: td-image
+          path: ${{ runner.temp }}/image
+      - name: GHCR へ push する
+        if: steps.dockerfile.outputs.is-current == 'true'
+        env:
+          REGISTRY_PASSWORD: ${{ github.token }}
+        run: |
+          docker load -i "${RUNNER_TEMP}/image/td-image.tar"
+          loaded=$(docker image inspect td:ci --format '{{.Id}}')
+          if [ "${loaded}" != "${EXPECTED_DIGEST}" ]; then
+            echo "::error::読み込んだイメージ (${loaded}) が、動作を確かめたイメージ (${EXPECTED_DIGEST}) と違います"
             exit 1
+          fi
+          trap 'docker logout ghcr.io' EXIT
+          printf '%s' "${REGISTRY_PASSWORD}" | docker login ghcr.io --username "${GITHUB_ACTOR}" --password-stdin
+          docker tag td:ci "${IMAGE}"
+          docker push "${IMAGE}"
+      - name: 認証なしで取得できることを確かめる
+        if: steps.dockerfile.outputs.is-current == 'true'
+        # 前のステップでログアウトしているため、利用者と同じ条件での取得になる。
+        # push の直後は latest が前のイメージを指すことがあるため、間隔を空けて確かめ直す。
+        run: |
+          for wait_seconds in 5 10 15 20 0; do
+            if published=$(docker buildx imagetools inspect "${IMAGE}" --format '{{.Manifest.Digest}}') &&
+              [ "${published}" = "${EXPECTED_DIGEST}" ]; then
+              echo "公開したイメージ: \`${IMAGE}@${published}\`" | tee -a "${GITHUB_STEP_SUMMARY}"
+              exit 0
+            fi
+            sleep "${wait_seconds}"
+          done
+          echo "::error::${IMAGE} から、公開したイメージ (${EXPECTED_DIGEST}) を認証なしで取得できません (最後に取得した値: '${published}')。パッケージが private の場合は、パッケージの設定で public に変えてください"
+          exit 1
+
+  notify-failure:
+    # 公開する実行が失敗したことを Issue に記録する。Actions の失敗通知は実行を起動したユーザーにしか届かず、
+    # Renovate の PR のマージや定期実行で失敗すると、公開イメージが古いままになっていることに気づけない。
+    # タイムアウトなどは failure でなく cancelled になることがあるため、cancelled も対象にする。
+    # job の if では env を使えないため、PUBLISH_IMAGE と同じ条件を書く。
+    needs: [docker-build, publish]
+    if: >-
+      ${{ always()
+      && github.repository == 'genzouw/td'
+      && github.ref == 'refs/heads/main'
+      && (contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled')) }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      issues: write # 失敗を記録する Issue の作成とコメントのため
+    steps:
+      - name: Issue に記録する
+        # 未解決の同じ Issue があればコメントを足し、無ければ作る。
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          ISSUE_TITLE: 'ci: 公開イメージの更新に失敗しています'
+          BUILD_RESULT: ${{ needs.docker-build.result }}
+          PUBLISH_RESULT: ${{ needs.publish.result }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          body=$(printf '%s\n' \
+            "main の docker-build が失敗したか、打ち切られました。\`ghcr.io/genzouw/td:latest\` が古い可能性があります。" \
+            "" \
+            "- docker-build ジョブ: ${BUILD_RESULT}" \
+            "- publish ジョブ: ${PUBLISH_RESULT}" \
+            "- 実行: ${RUN_URL}")
+          existing=$(gh issue list --state open --author 'github-actions[bot]' --limit 100 --json number,title |
+            jq -r --arg title "${ISSUE_TITLE}" '[.[] | select(.title == $title) | .number] | first // empty')
+          if [ -n "${existing}" ]; then
+            gh issue comment "${existing}" --body "${body}"
+          else
+            gh issue create --title "${ISSUE_TITLE}" --body "${body}" --assignee "${GITHUB_REPOSITORY_OWNER}"
           fi
