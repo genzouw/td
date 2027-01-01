@@ -152,8 +152,8 @@ jobs:
           exit 1
 
   notify-failure:
-    # 公開する実行が失敗したことを Issue に記録する。Actions の失敗通知は実行を起動したユーザーにしか届かず、
-    # Renovate の PR のマージや定期実行で失敗すると、公開イメージが古いままになっていることに気づけない。
+    # 公開する実行が失敗したことを Issue に記録する。Actions の失敗通知は実行ごとに届くだけで、
+    # 公開イメージが古いままになっていることが、未解決の課題として残らないため。
     # タイムアウトなどは failure でなく cancelled になることがあるため、cancelled も対象にする。
     # job の if では env を使えないため、PUBLISH_IMAGE と同じ条件を書く。
     needs: [docker-build, publish]
